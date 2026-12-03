@@ -1,4 +1,5 @@
 import { CLINICA, horariosLivres, textoClinica } from './clinica.js'
+import { agendaLigada, avisarTransferencia, marcarNaAgenda, ocupadosDaAgenda, type Contexto } from './agenda.js'
 
 // Assistente virtual da clínica fictícia. A IA (Google Gemini) só interpreta e redige;
 // horários e agendamentos são consultados e validados aqui no servidor.
@@ -103,7 +104,11 @@ const FERRAMENTAS = [
   },
 ]
 
-function executar(nome: string, args: any, ocupados: string[], acoes: Acao[]) {
+async function executar(nome: string, args: any, ocupados: string[], acoes: Acao[], ctx: Contexto) {
+  // com o Google Agenda ligado, o que já está na agenda real também conta como ocupado
+  if ((nome === 'ver_horarios' || nome === 'agendar_consulta') && agendaLigada()) {
+    for (const s of await ocupadosDaAgenda()) if (!ocupados.includes(s)) ocupados.push(s)
+  }
   if (nome === 'ver_horarios') {
     let lista = horariosLivres(new Date(), 7, ocupados)
     if (args?.data) lista = lista.filter((h) => h.data === args.data)
@@ -119,12 +124,22 @@ function executar(nome: string, args: any, ocupados: string[], acoes: Acao[]) {
     if (!livre) return { ok: false, erro: 'Esse horário não está livre. Consulte ver_horarios de novo.' }
     const nomePaciente = String(args?.nome || '').trim().split(/\s+/)[0]?.slice(0, 30) || 'Paciente'
     const protocolo = 'SC' + Math.random().toString(36).slice(2, 7).toUpperCase()
+    if (agendaLigada()) {
+      const r = await marcarNaAgenda({ protocolo, servico: servico.nome, data: args.data, hora, nome: nomePaciente, duracao: servico.duracao }, ctx)
+      if (r === 'ocupado') {
+        ocupados.push(`${args.data} ${hora}`)
+        return { ok: false, erro: 'Esse horário acabou de ser ocupado. Consulte ver_horarios de novo.' }
+      }
+    }
     ocupados.push(`${args.data} ${hora}`)
     acoes.push({ tipo: 'agendamento', protocolo, servico: servico.nome, data: args.data, hora, nome: nomePaciente })
     return { ok: true, protocolo, servico: servico.nome, data: args.data, hora, nome: nomePaciente }
   }
   if (nome === 'transferir_para_recepcao') {
-    acoes.push({ tipo: 'transferencia', motivo: String(args?.motivo || '').slice(0, 200), resumo: String(args?.resumo || '').slice(0, 300) })
+    const motivo = String(args?.motivo || '').slice(0, 200)
+    const resumo = String(args?.resumo || '').slice(0, 300)
+    acoes.push({ tipo: 'transferencia', motivo, resumo })
+    if (agendaLigada()) await avisarTransferencia(motivo, resumo, ctx)
     return { ok: true, mensagem: 'Conversa enviada para a recepção. Em horário comercial, alguém responde em poucos minutos.' }
   }
   return { ok: false, erro: 'Ferramenta desconhecida.' }
@@ -135,7 +150,7 @@ function json(corpo: unknown, status = 200) {
 }
 
 // Núcleo da Clara, usado pelo chat do site e pelo WhatsApp.
-export async function responder(mensagens: Msg[], ocupados: string[], canal: Canal = 'site', idioma: Idioma = 'pt'): Promise<{ resposta: string; acoes: Acao[]; status?: number }> {
+export async function responder(mensagens: Msg[], ocupados: string[], canal: Canal = 'site', idioma: Idioma = 'pt', contato?: string): Promise<{ resposta: string; acoes: Acao[]; status?: number }> {
   const chave = process.env.GEMINI_API_KEY
   if (!chave) return { resposta: 'A assistente está em manutenção no momento. Tente de novo mais tarde.', acoes: [] }
   const contents: any[] = mensagens.map((m) => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.texto.slice(0, MAX_CHARS) }] }))
@@ -191,12 +206,11 @@ export async function responder(mensagens: Msg[], ocupados: string[], canal: Can
       return { resposta: texto || 'Desculpe, não entendi. Pode reformular?', acoes }
     }
     contents.push({ role: 'model', parts: partes })
-    contents.push({
-      role: 'user',
-      parts: chamadas.map((p) => ({
-        functionResponse: { name: p.functionCall.name, response: executar(p.functionCall.name, p.functionCall.args, ocupados, acoes) },
-      })),
-    })
+    const respostas: any[] = []
+    for (const p of chamadas) {
+      respostas.push({ functionResponse: { name: p.functionCall.name, response: await executar(p.functionCall.name, p.functionCall.args, ocupados, acoes, { canal, contato }) } })
+    }
+    contents.push({ role: 'user', parts: respostas })
   }
   return { resposta: 'Desculpe, me enrolei aqui. Pode repetir o que precisa?', acoes }
 }

@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { limitado, responder, type Acao, type Msg } from './agente.js'
+import { agendaLigada } from './agenda.js'
 
 // Clara no WhatsApp pela API oficial da Meta (WhatsApp Cloud API).
 // Variáveis no Vercel:
@@ -147,7 +148,7 @@ async function tratar(msg: any, nomeContato: string) {
 
   const conversa = await lerConversa(numero)
   conversa.mensagens.push({ role: 'user', texto: texto.slice(0, 600) })
-  const { resposta, acoes, status } = await responder(conversa.mensagens, conversa.ocupados, 'whatsapp')
+  const { resposta, acoes, status } = await responder(conversa.mensagens, conversa.ocupados, 'whatsapp', 'pt', numero)
   const final = paraWhatsapp(resposta)
   // falha do Gemini não entra no histórico, para a próxima tentativa sair limpa
   if (status) conversa.mensagens.pop()
@@ -156,7 +157,8 @@ async function tratar(msg: any, nomeContato: string) {
   await enviarTexto(numero, final)
 
   const recepcao = (process.env.WHATSAPP_RECEPCAO || '').replace(/\D/g, '')
-  if (recepcao && recepcao !== numero) for (const a of acoes) await enviarTexto(recepcao, avisoRecepcao(a, numero, nomeContato))
+  // com o Google Agenda ligado, quem avisa a recepção é o Apps Script (evita aviso em dobro)
+  if (recepcao && recepcao !== numero && !agendaLigada()) for (const a of acoes) await enviarTexto(recepcao, avisoRecepcao(a, numero, nomeContato))
 }
 
 // ---------- assinatura da Meta ----------
