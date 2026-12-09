@@ -8,6 +8,9 @@ const MEU_WHATSAPP = ''
 // (a consulta entra na agenda do mesmo jeito e você recebe um e-mail).
 const CALLMEBOT_APIKEY = ''
 
+// Opcional: código de acesso combinado com o Vercel (AGENDA_TOKEN). Vazio = configurar() gera um.
+const TOKEN_FIXO = ''
+
 const NOME_AGENDA = 'Clínica Sorriso Claro (demo)'
 const FUSO = 'America/Sao_Paulo'
 
@@ -19,7 +22,8 @@ function configurar() {
     agenda = CalendarApp.getCalendarsByName(NOME_AGENDA)[0] || CalendarApp.createCalendar(NOME_AGENDA, { color: CalendarApp.Color.TEAL })
     p.setProperty('AGENDA_ID', agenda.getId())
   }
-  if (!p.getProperty('TOKEN')) p.setProperty('TOKEN', Utilities.getUuid().replace(/-/g, ''))
+  if (TOKEN_FIXO) p.setProperty('TOKEN', TOKEN_FIXO)
+  else if (!p.getProperty('TOKEN')) p.setProperty('TOKEN', Utilities.getUuid().replace(/-/g, ''))
   const whats = avisar('✅ Clara ligada ao WhatsApp. Os agendamentos vão chegar aqui.')
   console.log('Agenda: ' + NOME_AGENDA)
   console.log('WhatsApp: ' + (whats ? 'mensagem de teste enviada' : 'não configurado (preencha MEU_WHATSAPP e CALLMEBOT_APIKEY)'))
